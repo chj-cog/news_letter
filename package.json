@@ -1,0 +1,16 @@
+{
+  "name": "morning-ai",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "demo": "node main.js --demo",
+    "start": "node --env-file-if-exists=.env main.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "cheerio": "1.2.0",
+    "fast-xml-parser": "5.12.1",
+    "morning-ai": "file:",
+    "robots-parser": "3.1.2"
+  }
+}

@@ -1,0 +1,43 @@
+name: Morning AI
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      send:
+        description: 'Discord에 실제 발송 (해제하면 미리보기)'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '30 22 * * *'
+permissions:
+  contents: read
+concurrency: morning-ai
+jobs:
+  brief:
+    if: github.event_name != 'schedule' || vars.ENABLE_DAILY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MODEL: ${{ vars.MODEL }}
+      AUDIENCE: ${{ vars.AUDIENCE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - if: github.event_name == 'push'
+        run: npm run demo
+      - name: Preview
+        if: (github.event_name == 'workflow_dispatch' && !inputs.send) || (github.event_name == 'schedule' && vars.ENABLE_DISCORD != 'true')
+        run: node main.js
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      - name: Discord delivery
+        if: (github.event_name == 'workflow_dispatch' && inputs.send) || (github.event_name == 'schedule' && vars.ENABLE_DISCORD == 'true')
+        run: node main.js --send
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
