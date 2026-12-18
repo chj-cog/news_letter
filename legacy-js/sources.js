@@ -61,8 +61,11 @@ export async function enrich(a,get=read) {
     if(!policies.get(policy).isAllowed(a.url,agent)) throw Error('원문 접근 제한')
     const $=load(await get(a.url))
     $('aside,nav,script,style,footer,form,[hidden],.related,.advertisement').remove()
-    const body=$('article').first()
-    const text=(body.length?body:$('main')).find('p').toArray().map(p=>$(p).text().trim()).join('\n')
+    const specific=$('#article-view-content-div,[itemprop="articleBody"],.entry-content,.wp-block-post-content')
+    const bodies=specific.length?specific:$('article').length?$('article'):$('main')
+    const text=bodies.toArray().map(body=>$(body).find('p').toArray()
+      .map(p=>$(p).text().replace(/\s+/g,' ').trim()).filter(Boolean).join('\n'))
+      .sort((a,b)=>b.length-a.length)[0]||''
     if(text.length<Math.max(300,a.text.length)) throw Error('본문 부족')
     return {...a,kind:'원문',text:text.slice(0,10000)}
   } catch(e) {

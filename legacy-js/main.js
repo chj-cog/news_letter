@@ -1,4 +1,4 @@
-import { mkdir,writeFile } from 'node:fs/promises'
+import { mkdir,writeFile,readFile } from 'node:fs/promises'
 import { collect } from './sources.js'
 import { edit } from './editor.js'
 import { demo,items } from './demo.js'
@@ -10,17 +10,16 @@ if(sending && !/^https:\/\/discord\.com\/api\/webhooks\/\d+\/[\w-]+$/.test(webho
   throw Error('DISCORD_WEBHOOK_URL에 Discord에서 복사한 웹훅 URL을 입력하세요.')
 }
 if(!sample && !process.env.OPENAI_API_KEY) throw Error('OPENAI_API_KEY 필요. 예시는 npm run demo')
-const stories=sample?await edit(items,demo):await edit(await collect())
+const stories=process.argv.includes('--reviewed')?JSON.parse(await readFile('output/short.json','utf8')):sample?await edit(items,demo):await edit(await collect())
 const day=new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Seoul'})
-const header=(sample?'[가상 예시] ':'')+day+' · AI 모닝 브리핑'
-const digest=stories.map((s,i)=>(i+1)+'. '+s.title).join('\n')||'최근 24시간 수집된 소식이 없습니다.'
-function card(s){
-  const facts=s.facts.map(f=>'• '+f.text+' ['+(f.id+1)+']').join('\n')
-  const links=s.sources.map(a=>'['+(a.id+1)+'] '+a.source+' · '+a.kind+' '+a.url).join('\n')
-  return [s.title,facts,'업무 영향  '+s.impact,'체크 포인트  '+s.action,links].join('\n\n')
-}
-const blocks=[header+'\n\n30초 브리핑\n'+digest,...stories.map(card)]
-const preview=blocks.join('\n\n────────────────────────\n\n')
+const header='## '+(sample?'[예시] ':'')+'AI 뉴스 '+stories.length+'선  ·  '+day
+const cards=stories.map((s,i)=>{
+  const f=s.facts[0]
+  const a=s.sources.find(x=>x.id===f.id)
+  return '**'+String(i+1).padStart(2,'0')+'  '+s.title+'**\n'+f.text+'  ['+a.source+'](<'+a.url+'>)'
+})
+const preview=stories.length?[header,...cards].join('\n\n'):day+' · 새 소식 없음'
+const blocks=[preview]
 const file='output/'+(sample?'demo':day)
 await mkdir('output',{recursive:true})
 await writeFile(file+'.txt',preview)
@@ -34,6 +33,10 @@ if(sending){
     const r=await fetch(url,{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({content,allowed_mentions:{parse:[]},flags:4})})
     if(!r.ok) throw Error('Discord 전송 실패 HTTP '+r.status)
-    await new Promise(resolve=>setTimeout(resolve,1100))
+    const message=await r.json()
+    console.log('Discord POST',r.status,message.id)
+    const check=await fetch(webhook+'/messages/'+message.id,{redirect:'error'})
+    if(!check.ok || (await check.json()).content!==content) throw Error('발송 후 재조회 불일치. 재발송 전 확인 필요')
+    console.log('Discord GET',check.status,'일치')
   }
 }

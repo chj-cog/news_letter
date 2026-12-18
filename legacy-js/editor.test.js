@@ -13,10 +13,21 @@ test('거짓 인용은 두 번 실패하면 제외',async()=>{
   let count=0
   await assert.rejects(edit(items,async(task,input)=>{
     const out=await demo(task,input)
-    if(task==='write'){count++;out.facts[0].quote='없는 근거를 삽입합니다'}
+    if(task==='write'){count++;out.facts[0].index=9999}
     return out
   }),/검수 통과/)
   assert.equal(count,4)
+})
+test('후보가 부족하면 남은 기사에서 추가 선별',async()=>{
+  const stories=await edit(items,(task,input)=>task==='select'
+    ?{groups:[[input.candidates[0].id]]}:demo(task,input))
+  assert.deepEqual(stories.map(s=>s.sources[0].id),[0,1,2])
+})
+test('관련 기사보다 본문 전용 영역 우선',async()=>{
+  const a=await enrich({kind:'피드',url:'https://example.net/news',text:'소개'},
+    async url=>url.endsWith('robots.txt')?'User-agent: *\nAllow: /':'<article>광고</article><div id="article-view-content-div"><p>'+'뉴스'.repeat(200)+'</p></div>')
+  assert.equal(a.kind,'원문')
+  assert.equal(a.text,'뉴스'.repeat(200))
 })
 test('검수 거절 후 재작성',async()=>{
   let n=0

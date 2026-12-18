@@ -2,8 +2,8 @@ import { enrich } from './sources.js'
 
 const reader = process.env.AUDIENCE || '국내 개발팀'
 const instructions = {
-  select: '최근 AI 소식 중 독자 업무에 미치는 영향 순으로 서로 다른 사건을 최대 5개 고른다. 같은 발표를 다룬 기사들을 하나로 묶고 공식 출처 우선, 서로 다른 매체 최대 3개. JSON {"groups":[[0,1],[2]]} 형식으로 기사 id만 반환.',
-  write: '한 사건을 종합한다. 무관한 기사 제외. 같은 보도자료를 독립 검증으로 간주하지 말고 출처 간 충돌과 적용 조건을 명시한다. 제목과 사실은 근거 범위 안에서만 작성하고 영향은 가능성으로, 체크 포인트는 독자가 할 구체적인 행동으로 쓴다. 사실마다 출처 id와 해당 본문에서 그대로 복사한 짧은 근거 문구를 넣는다. JSON {"title":"한 줄 제목","facts":[{"text":"한국어 사실 한 문장","id":0,"quote":"원문 그대로"}],"impact":"영향 한 문장","action":"체크 포인트 한 문장"}. 사실 최대 4개. 근거 부족 시 facts는 빈 배열.',
+  select: '최근 AI 소식 중 독자 업무에 미치는 영향 순으로 서로 다른 사건 10개를 고른다(예비 5개 포함). 이미 발행한 주제 제외 '+(process.env.SKIP_TOPICS||'없음')+'. 같은 발표만 하나로 묶고 공식 출처 우선, 서로 다른 매체 최대 2개. JSON {"groups":[[0,1],[2]]} 형식으로 기사 id만 반환.',
+  write: '한 사건을 종합한다. 한국어 제목 28자 이내, 제목을 반복하지 않는 구체적 핵심 한 문장 60자 이내. 주체, 조건, 수치, 발표와 전망 구분에 유의. 상충 정보 제외. 근거가 되는 기사 id와 해당 문단의 0부터 시작하는 index를 반환한다. JSON {"title":"제목","facts":[{"text":"핵심 한 문장","id":0,"index":0}],"impact":"업무 영향 한 줄","action":"체크 포인트 한 줄"}. facts는 정확히 1개, 근거 부족 시 빈 배열.',
   verify: '독립 검수자다. 모든 사실이 지정된 본문과 인용구로 뒷받침되고 제목, 숫자, 날짜, 조건, 번역이 정확하며 영향과 행동에 근거 없는 전제가 없을 때만 승인한다. 중대한 정보 누락과 상충도 확인한다. JSON {"ok":true,"reason":"한국어 이유"}'
 }
 export async function ask(task,input) {
@@ -27,10 +27,18 @@ export function grounded(d,articles) {
 export async function edit(items,model=ask,expand=enrich) {
   if(!items.length) return []
   const pool=items.map((a,id)=>({...a,id}))
-  const {groups}=await model('select',pool.map(({source,title,text,id})=>({source,title,id,intro:text.slice(0,240)})))
-  if(!Array.isArray(groups) || !groups.length) throw Error('선별 결과 없음')
   const used=new Set(), stories=[]
-  for(const group of groups.slice(0,5)){
+  let queue=[]
+  for(let round=0, attempts=0;attempts<10;attempts++){
+    if(stories.length===5) break
+    if(!queue.length){
+      const candidates=pool.filter(a=>!used.has(a.id)).map(({source,title,text,id})=>({source,title,id,intro:text.slice(0,240)}))
+      if(!candidates.length || round++>=3) break
+      const {groups}=await model('select',{candidates,excludeEvents:stories.map(s=>s.title)})
+      if(!Array.isArray(groups)) throw Error('선별 형식 오류')
+      queue=groups.slice(0,10)
+    }
+    const group=queue.shift()
     if(!Array.isArray(group)) continue
     const articles=[]
     for(const id of group){
@@ -43,12 +51,17 @@ export async function edit(items,model=ask,expand=enrich) {
     if(!articles.length) continue
     let feedback=''
     for(let attempt=0;attempt<2;attempt++){
-      const draft=await model('write',{articles,feedback})
+      const indexed=articles.map(({id,title,text})=>({id,title,paragraphs:Object.fromEntries(
+        text.split(/\n+|(?<=[.!?])\s+(?=[A-Z가-힣])/).map((p,i)=>[i,p]))}))
+      const draft=await model('write',{articles:indexed,feedback})
+      if(Array.isArray(draft.facts)) for(const fact of draft.facts){
+        if(Number.isInteger(fact.index)) fact.quote=indexed.find(a=>a.id===fact.id)?.paragraphs[fact.index]
+      }
       if(!grounded(draft,articles)){
-        feedback='길이, 한국어, 인용구 원문 일치 및 기사 id 재확인'
+        feedback='한국어 필수. facts에 실제 기사 id와 해당 기사 paragraphs의 숫자 index를 정확히 지정. 이전 답: '+JSON.stringify(draft).slice(0,500)
         continue
       }
-      const review=await model('verify',{articles,draft})
+      const review=await model('verify',{articles,draft,excludeEvents:stories.map(s=>s.title),rule:'이미 선정한 사건과 중복이거나 인용 문단만으로 핵심 문장을 뒷받침할 수 없으면 거절'})
       if(review.ok===true){
         const sources=articles.filter(a=>draft.facts.some(f=>f.id===a.id))
           .map(({id,source,url,kind})=>({id,source,url,kind}))

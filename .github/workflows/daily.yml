@@ -23,21 +23,21 @@ jobs:
       AUDIENCE: ${{ vars.AUDIENCE }}
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-python@v6
         with:
-          node-version: 22
-      - run: npm ci --ignore-scripts
-      - run: npm test
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest -v
       - if: github.event_name == 'push'
-        run: npm run demo
+        run: python main.py --demo
       - name: Preview
         if: (github.event_name == 'workflow_dispatch' && !inputs.send) || (github.event_name == 'schedule' && vars.ENABLE_DISCORD != 'true')
-        run: node main.js
+        run: python main.py
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       - name: Discord delivery
         if: (github.event_name == 'workflow_dispatch' && inputs.send) || (github.event_name == 'schedule' && vars.ENABLE_DISCORD == 'true')
-        run: node main.js --send
+        run: python main.py --send
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
