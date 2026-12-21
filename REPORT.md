@@ -109,20 +109,22 @@ LangGraph가 다섯 노드를 연결한다. 첫 실패에는 같은 근거로 �
 
 ### 실행 방법
 
-Python 3.12에서 아래 순서로 실행한다. 로컬 환경 변수 또는 커밋하지 않는 .env에 OPENAI_API_KEY를 설정한다. 실제 발송에는 DISCORD_WEBHOOK_URL도 필요하다. 공개 게시글과 댓글 일부를 외부 모델에 전달하며 API 비용이 발생한다.
+Python 3.12에서 아래 순서로 실행한다. 로컬 환경 변수 또는 커밋하지 않는 .env에 OPENAI_API_KEY를 설정한다. 실제 발송에는 선택한 채널의 DISCORD_WEBHOOK_URL_1 또는 DISCORD_WEBHOOK_URL_2를 설정한다. 공개 게시글과 댓글 일부를 외부 모델에 전달하며 API 비용이 발생한다.
 
 ~~~sh
 python -m pip install -r requirements.txt
 python newsletter.py
 ~~~
 
-두 번째 명령은 미리보기까지 실행한다. 수집부터 실제 발송까지 한 번에 실행하려면 대신 다음 명령을 사용한다.
+두 번째 명령은 미리보기까지 실행한다. 실제 전송은 --send를 지정할 때만 진행한다. 채널을 생략하면 1번이 기본이다.
 
 ~~~sh
-python newsletter.py --send
+python newsletter.py --channel 2 --send
 ~~~
 
-output/vibe 아래에 pool.json(수집), scores.json(평가), docs.json(본문·댓글), audit.json(검수), verified.json(최종 근거), preview.txt(메시지), published.json(발행 URL)이 남는다. 원문과 댓글이 담긴 로컬 로그는 공개하지 않고 이 보고서에 필요한 결과만 발췌했다. 실시간 자료와 이전 발행 이력에 따라 결과는 달라진다.
+위 명령은 새로 수집한 소식을 2번에만 보낸다. --channel 1은 1번에만, --channel both는 같은 메시지를 양쪽에 보낸다. 오늘 생성한 마지막 미리보기를 그대로 발송하려면 --reviewed를 추가한다. 일부 채널만 실패했다면 재시도 전에 수신 여부를 확인한다.
+
+output/vibe 아래에 pool.json(수집), scores.json(평가), docs.json(본문·댓글), audit.json(검수), verified.json(최종 근거), preview.txt(메시지), published.json(1번 발행 URL), published-2.json(2번 발행 URL)이 남는다. 원문과 댓글이 담긴 로컬 로그는 공개하지 않고 이 보고서에 필요한 결과만 발췌했다. 실시간 자료와 이전 발행 이력에 따라 결과는 달라진다.
 
 ## 6. 회고
 

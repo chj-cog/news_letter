@@ -80,11 +80,39 @@ def geek():
                        at=calendar.timegm(date),intro=clean(a.summary))
 
 
-def collect():
+def channels(target):
+    if target not in ("1","2","both"):
+        raise ValueError("채널은 1, 2, both 중 선택하세요.")
+    return ("1","2") if target=="both" else (target,)
+
+
+def webhook_targets(target):
+    result={}
+    for channel in channels(target):
+        key="DISCORD_WEBHOOK_URL_"+channel
+        url=os.getenv(key,os.getenv("DISCORD_WEBHOOK_URL","") if channel=="1" else "").strip()
+        if not re.fullmatch(r"https://discord\.com/api/webhooks/\d+/[\w-]+",url):
+            raise ValueError(f".env의 {key} 설정을 확인하세요.")
+        if url in result.values():
+            raise ValueError("두 웹훅 주소가 같습니다.")
+        result[channel]=url
+    return result
+
+
+def history_file(channel):
+    return "published.json" if channel=="1" else "published-2.json"
+
+
+def history_for(channel):
+    name=history_file(channel)
+    return set(read(name)) if (OUT/name).exists() else set()
+
+
+def collect(target="1"):
     now=time.time()
     rows={}
     received=0
-    used=set(read("published.json")) if (OUT/"published.json").exists() else set()
+    used=set().union(*(history_for(c) for c in channels(target)))
     for source in (dev,hn,geek):
         try:
             for a in source():
@@ -564,7 +592,7 @@ def render(stories,day):
     return "\n\n".join(blocks)
 
 
-def publish(state,send=False):
+def publish(state,send=False,target="1"):
     stories=state.get("accepted",[])
     day=datetime.now(timezone(timedelta(hours=9))).date().isoformat()
     text=render(stories,day)
@@ -572,34 +600,44 @@ def publish(state,send=False):
     (OUT/"preview.txt").write_text(text,encoding="utf8")
     print(text)
     if send and stories:
-        send_once(stories,text)
+        send_once(stories,text,target)
     return dict(preview=text)
 
 
-def send_once(stories,text):
+def send_once(stories,text,target="1"):
     if not stories:
         print(text)
         return
     if len(stories)>3 or not all(s.get("auto_verified") for s in stories):
         raise RuntimeError("미검수 항목 또는 발행 건수 초과")
-    url=os.getenv("DISCORD_WEBHOOK_URL","")
-    if not re.fullmatch(r"https://discord\.com/api/webhooks/\d+/[\w-]+",url):
-        raise ValueError("웹훅 확인 필요")
-    history=set(read("published.json")) if (OUT/"published.json").exists() else set()
+    targets=webhook_targets(target)
     links={s["url"] for s in stories}
-    if history & links or len(links)!=len(stories):
+    if len(links)!=len(stories):
         raise RuntimeError("중복 발행 방지")
-    deliver(url,text)
-    save("published.json",sorted(history|links))
+    failures=[]
+    for channel,url in targets.items():
+        history=history_for(channel)
+        if history & links:
+            print(f"채널 {channel}: 이미 발행한 글이 있어 건너뜁니다.")
+            continue
+        try:
+            deliver(url,text)
+            save(history_file(channel),sorted(history|links))
+            print(f"채널 {channel}: 발송 및 재조회 완료")
+        except (RuntimeError,ValueError,OSError) as exc:
+            print(f"채널 {channel}: 처리 실패 ({type(exc).__name__})")
+            failures.append(channel)
+    if failures:
+        raise RuntimeError("재시도 전 실제 수신 여부를 확인하세요. 채널 "+", ".join(failures))
 
 
-def build(send=False,cached=False):
+def build(send=False,cached=False,target="1"):
     graph=StateGraph(State)
-    graph.add_node("collect",lambda s:dict(pool=read("pool.json") if cached else collect()))
+    graph.add_node("collect",lambda s:dict(pool=read("pool.json") if cached else collect(target)))
     graph.add_node("select",lambda s:shortlist(read("docs.json"),read("scores.json")) if cached else select(s))
     graph.add_node("report",report)
     graph.add_node("verify",verify)
-    graph.add_node("publish",lambda s:publish(s,send))
+    graph.add_node("publish",lambda s:publish(s,send,target))
     graph.add_edge(START,"collect")
     graph.add_edge("collect","select")
     graph.add_edge("select","report")
@@ -616,15 +654,22 @@ if __name__=="__main__":
     mode.add_argument("--cached",action="store_true")
     mode.add_argument("--reviewed",action="store_true")
     parser.add_argument("--send",action="store_true")
+    parser.add_argument("--channel",choices=["1","2","both"],default="1",
+                        help="대상 채널 1(기본), 2, both(둘 다). 실제 전송은 --send 지정 시에만 실행")
     args=parser.parse_args()
+    if args.send:
+        try:
+            webhook_targets(args.channel)
+        except ValueError as exc:
+            parser.error(str(exc))
     if args.reviewed:
         stories=read("verified.json")
         text=(OUT/"preview.txt").read_text(encoding="utf8")
         if text!=render(stories,datetime.now(timezone(timedelta(hours=9))).date().isoformat()):
             parser.error("오늘의 미리보기와 불일치")
         if args.send:
-            send_once(stories,text)
+            send_once(stories,text,args.channel)
         else:
             print(text)
     else:
-        build(args.send,args.cached).invoke({"accepted":[]},config={"recursion_limit":45})
+        build(args.send,args.cached,args.channel).invoke({"accepted":[]},config={"recursion_limit":45})
