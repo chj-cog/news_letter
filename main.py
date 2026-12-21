@@ -19,6 +19,8 @@ def render(stories, day, demo=False):
         fact = story["facts"][0]
         a = next(x for x in story["sources"] if x["id"]==fact["id"])
         blocks.append(f"**{n:02}  {story['title']}**\n{fact['text']}  [{a['source']}](<{a['url']}>)")
+        if story.get("impact"):
+            blocks[-1] += "\n↳ **팀에 미칠 영향** "+story["impact"]
     return "\n\n".join(blocks)
 
 
@@ -58,6 +60,8 @@ def main():
         stories = state.get("verified",[])
         preview = render(stories,day,args.demo)
         path = out/("demo" if args.demo else day)
+        if "audit" in state:
+            path.with_suffix(".audit.json").write_text(json.dumps(state["audit"],ensure_ascii=False,indent=2),encoding="utf-8")
         path.with_suffix(".txt").write_text(preview,encoding="utf-8")
         path.with_suffix(".json").write_text(json.dumps(stories,ensure_ascii=False,indent=2),encoding="utf-8")
         print(preview)

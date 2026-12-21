@@ -18,6 +18,9 @@ class Tests(unittest.TestCase):
         self.assertEqual(ranks,[("예선",40,8),("예선",40,8),("예선",20,8),("본선",24,5)])
         self.assertEqual(len(state["verified"]),5)
         self.assertIn("AI 뉴스 5선",state["preview"])
+        self.assertIn("팀에 미칠 영향",state["preview"])
+        self.assertEqual([x["stage"] for x in state["audit"][:4]],["예선"]*3+["본선"])
+        self.assertEqual(state["audit"][3]["candidates"][0]["reason"],"예시")
 
     def test_empty(self):
         spy=Mock()
@@ -33,6 +36,8 @@ class Tests(unittest.TestCase):
             return model(task,**data)
         state=self.run_graph(8,reject)
         self.assertEqual(len(failures),2)
+        self.assertEqual([x["label"] for x in state["audit"] if x.get("reason")=="근거 부족"],
+                         ["재작성","제외"])
         self.assertEqual([s["facts"][0]["id"] for s in state["verified"]],[1,2,3,4,5])
 
     def test_invalid_quote(self):
