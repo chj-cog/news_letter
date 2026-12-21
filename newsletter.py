@@ -1,14 +1,116 @@
+"""AI 뉴스레터 | Python 3.12 · LangGraph"""
+
+from bs4 import BeautifulSoup
+from datetime import datetime, timezone, timedelta
+from dotenv import load_dotenv
+from functools import cache
+from functools import lru_cache
+from langgraph.graph import START, END, StateGraph
+from openai import OpenAI
+from pathlib import Path
+from pydantic import BaseModel, ValidationError
+from typing import TypedDict
+from urllib.parse import urlsplit, parse_qsl, urlencode, quote
+from urllib.robotparser import RobotFileParser
+import argparse
+import calendar
+import feedparser
 import json
 import os
 import re
-from functools import cache
-from typing import TypedDict
+import requests
+import time
 
-from langgraph.graph import START, END, StateGraph
-from openai import OpenAI
-from pydantic import BaseModel, ValidationError
 
-from sources import collect, enrich
+FEEDS = {
+    "OpenAI": "https://openai.com/news/rss.xml",
+    "Google AI": "https://blog.google/innovation-and-ai/technology/ai/rss/",
+    "TechCrunch": "https://techcrunch.com/category/artificial-intelligence/feed/",
+    "The Verge": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
+    "AI타임스": "https://www.aitimes.com/rss/allArticle.xml",
+}
+AGENT = "MorningBrief"
+
+
+def get(url):
+    r = requests.get(url, headers={"User-Agent": AGENT}, timeout=12, allow_redirects=False)
+    if r.status_code != 200:
+        raise ValueError(f"HTTP {r.status_code}")
+    return r.content
+
+
+def rss(name, url):
+    feed = feedparser.parse(get(url))
+    if not feed.entries:
+        raise ValueError("빈 피드")
+    for entry in feed.entries:
+        link = urlsplit(entry.get("link", ""))
+        date = entry.get("published_parsed") or entry.get("updated_parsed")
+        if not date or link.scheme != "https" or link.netloc != urlsplit(url).netloc:
+            continue
+        params = [(k,v) for k,v in parse_qsl(link.query) if not k.lower().startswith("utm_")]
+        address = link._replace(query=urlencode(params), fragment="").geturl()
+        html = next((c.value for c in entry.get("content", []) if c.get("value")), entry.get("summary",""))
+        text = BeautifulSoup(html, "html.parser").get_text(" ", strip=True)
+        yield dict(source=name, title=entry.get("title"), url=address, at=calendar.timegm(date),
+                   text=text[:1800], kind="피드")
+
+
+def papers():
+    for row in json.loads(get("https://huggingface.co/api/daily_papers")):
+        p = row["paper"]
+        if (p.get("upvotes") or 0) >= 10:
+            yield dict(source="HF Papers", title=row.get("title") or p["title"],
+                       at=datetime.fromisoformat(row["publishedAt"]).timestamp(),
+                       url="https://huggingface.co/papers/"+quote(p["id"],safe=""),
+                       text=row.get("summary") or p.get("summary") or "", kind="초록")
+
+
+def collect(hours=24):
+    now, unique, working = time.time(), {}, 0
+    for name, stream in [(n,rss(n,u)) for n,u in FEEDS.items()] + [("HF Papers",papers())]:
+        try:
+            for item in stream:
+                if item["title"] and 0 <= now-item["at"] <= hours*3600:
+                    unique[item["url"]] = item
+            working += 1
+        except Exception as exc:
+            print(name, "수집 실패", type(exc).__name__)
+    if not working:
+        raise RuntimeError("전체 수집 실패")
+    return list(unique.values())
+
+
+@lru_cache(maxsize=16)
+def policy(origin):
+    rules = RobotFileParser()
+    rules.parse(get(origin+"/robots.txt").decode("utf-8","replace").splitlines())
+    return rules
+
+
+def extract(html):
+    doc = BeautifulSoup(html, "html.parser")
+    for tag in doc.select("aside,nav,script,style,footer,form,[hidden],.related,.advertisement"):
+        tag.decompose()
+    bodies = (doc.select('#article-view-content-div,[itemprop="articleBody"],.entry-content,.wp-block-post-content')
+              or doc.select("article") or doc.select("main"))
+    return max(("\n".join(re.sub(r"\s+", " ", p.get_text()).strip() for p in body.select("p"))
+                for body in bodies), key=len, default="")
+
+
+def enrich(item):
+    if item["kind"] != "피드":
+        return item
+    url = item["url"]
+    try:
+        if policy("https://"+urlsplit(url).netloc).can_fetch(AGENT,url):
+            text = extract(get(url))
+            if len(text) >= max(300,len(item["text"])):
+                return dict(item, text=text[:10000], kind="원문")
+    except Exception as exc:
+        print(item["source"], type(exc).__name__)
+    print(item["source"], "피드 사용")
+    return item
 
 
 class Pick(BaseModel):
@@ -208,3 +310,93 @@ def build(publish, model=ask, fetch=collect, expand=enrich):
     graph.add_conditional_edges("verify",lambda s:"report" if s["pending"] else "publish",["report","publish"])
     graph.add_edge("publish",END)
     return graph.compile()
+
+
+def items(count=2):
+    return [dict(title=f"가상 모델 {i+1} 공개",source="예시",kind="예시",
+                 url=f"https://example.org/{i}",
+                 text=f"가상 모델 {i+1}은 기기에서 문서를 검색합니다. 시험판은 텍스트 파일을 지원하며 정식 출시일은 아직 정해지지 않았습니다.")
+            for i in range(count)]
+
+
+def model(task, **data):
+    if task=="rank":
+        return {"picks":[dict(id=a["id"],event=a["title"],reason="예시",related=[])
+                         for a in data["candidates"][:data["n"]]]}
+    if task=="verify":
+        return dict(ok=True,reason="예시")
+    a = data["articles"][0]
+    return dict(id=a["id"],title=a["title"],text="기기에서 텍스트 문서를 검색합니다.",
+                index=0,impact="외부 전송 감소",action="지원 파일 확인")
+
+
+def render(stories, day, demo=False):
+    if not stories:
+        return day+" · 새 소식 없음"
+    blocks = [f"## {'[예시] ' if demo else ''}AI 뉴스 {len(stories)}선  ·  {day}"]
+    for n, story in enumerate(stories,1):
+        fact = story["facts"][0]
+        a = next(x for x in story["sources"] if x["id"]==fact["id"])
+        blocks.append(f"**{n:02}  {story['title']}**\n{fact['text']}  [{a['source']}](<{a['url']}>)")
+        if story.get("impact"):
+            blocks[-1] += "\n↳ **팀에 미칠 영향** "+story["impact"]
+    return "\n\n".join(blocks)
+
+
+def deliver(url,content):
+    if len(content)>2000:
+        raise ValueError("Discord 메시지 길이 초과")
+    try:
+        response = requests.post(url,params={"wait":"true"},timeout=20,allow_redirects=False,
+            json={"content":content,"allowed_mentions":{"parse":[]},"flags":4})
+        if response.status_code!=200:
+            raise RuntimeError(f"Discord 전송 실패 HTTP {response.status_code}")
+        mid = response.json()["id"]
+        check = requests.get(url+"/messages/"+mid,timeout=20,allow_redirects=False)
+        if check.status_code!=200 or check.json()["content"]!=content:
+            raise RuntimeError("전송 후 확인 실패. 재발송 전 채널 확인 필요")
+        print("Discord 확인 완료",mid)
+    except (requests.RequestException,ValueError,KeyError):
+        raise RuntimeError("Discord 통신 오류. 재발송 전 채널 확인 필요") from None
+
+
+def main():
+    load_dotenv()
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--demo",action="store_true")
+    mode.add_argument("--reviewed",action="store_true")
+    parser.add_argument("--send",action="store_true")
+    args = parser.parse_args()
+    webhook = os.getenv("DISCORD_WEBHOOK_URL","")
+    if args.send and (args.demo or not re.fullmatch(r"https://discord\.com/api/webhooks/\d+/[\w-]+",webhook)):
+        parser.error("데모 발송 불가 또는 웹훅 설정 오류")
+    day = datetime.now(timezone(timedelta(hours=9))).date().isoformat()
+    out = Path("output")
+    out.mkdir(exist_ok=True)
+
+    def publish(state):
+        stories = state.get("verified",[])
+        preview = render(stories,day,args.demo)
+        path = out/("demo" if args.demo else day)
+        if "audit" in state:
+            path.with_suffix(".audit.json").write_text(json.dumps(state["audit"],ensure_ascii=False,indent=2),encoding="utf-8")
+        path.with_suffix(".txt").write_text(preview,encoding="utf-8")
+        path.with_suffix(".json").write_text(json.dumps(stories,ensure_ascii=False,indent=2),encoding="utf-8")
+        print(preview)
+        if args.send:
+            deliver(webhook,preview)
+        return {"preview":preview}
+
+    if args.reviewed:
+        publish({"verified":json.loads((out/"short.json").read_text(encoding="utf-8"))})
+    elif args.demo:
+        build(publish,model,items).invoke({})
+    else:
+        if not os.getenv("OPENAI_API_KEY"):
+            parser.error("OPENAI_API_KEY 필요")
+        build(publish).invoke({})
+
+
+if __name__=="__main__":
+    main()

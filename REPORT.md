@@ -1,6 +1,19 @@
 # 나만의 뉴스레터 에이전트 | 개발팀을 위한 AI 뉴스 5선
 
-[실행 안내](README.md) · [수집](sources.py) · [선별·작성·검수](editor.py) · [발행](main.py) · [실행 기록](docs/run.json)
+[전체 실행 코드](newsletter.py) · [패키지 목록](requirements.txt) · [실행 기록](https://github.com/chj-cog/news_letter/blob/c516e992a12ccbf5132da14fd8a7c3962c4e61f7/docs/run.json)
+
+### 실행 방법
+
+Python 3.12 환경에서 아래 명령으로 설치하고 가상 기사로 동작을 확인한다.
+
+```sh
+python -m pip install -r requirements.txt
+python newsletter.py --demo
+```
+
+실제 뉴스는 환경 변수 또는 로컬 전용 `.env`에 `OPENAI_API_KEY`를 설정한 뒤 `python newsletter.py`로 미리 본다. API 비용이 발생한다. `DISCORD_WEBHOOK_URL`도 설정하고 `python newsletter.py --send`를 실행하면 새로 생성한 레터를 발송한다. 키와 웹훅, .env 파일은 커밋하지 않는다.
+
+제출본은 세 파일로 구성했다. 아래 캡처와 기록은 실행 당시 커밋에 보관한 자료다.
 
 ## 1. 분야와 독자
 
@@ -26,7 +39,7 @@ AI 모델과 개발 도구의 변경 소식을 매일 확인해야 하는 국내
 
 개발팀의 **비용, 구현 방식, 운영 위험** 중 무엇이 달라지는지와 새로움을 기준으로 비교한다. 개별 점수를 매기면 동점이 생기고 긴 목록에서는 중간 기사를 놓칠 수 있어 40건씩 비교해 최대 8건을 남긴다. 본선에서 예선 통과 기사 전체를 다시 비교해 서로 다른 사건을 최대 5개 고른다. 한 묶음에 좋은 기사가 몰리면 일부가 탈락할 수 있다.
 
-2026년 12월 21일 미리보기에서 AI타임스 19건, TechCrunch 4건, The Verge 1건을 모았다. 24건 중 예선 8건, 본선 5건이 남았다. 아래는 [본선 후보 8건의 라벨과 모델 선정 사유](docs/run.json)를 요약한 것이다. ID는 순위가 아니라 수집 시 부여한 번호다.
+2026년 12월 21일 미리보기에서 AI타임스 19건, TechCrunch 4건, The Verge 1건을 모았다. 24건 중 예선 8건, 본선 5건이 남았다. 아래는 [본선 후보 8건의 라벨과 모델 선정 사유](https://github.com/chj-cog/news_letter/blob/c516e992a12ccbf5132da14fd8a7c3962c4e61f7/docs/run.json)를 요약한 것이다. ID는 순위가 아니라 수집 시 부여한 번호다.
 
 | ID | 사건 | 선정 이유 |
 |---|---|---|
@@ -58,7 +71,7 @@ flowchart TD
 
 ### 2026년 12월 18일 · 실제 Discord 발행
 
-![AI 뉴스봇 채널에 게시된 공공 CCTV, 메타, Arm, 현대오토에버, 포피 뉴스 5건](docs/discord.png)
+![AI 뉴스봇 채널에 게시된 공공 CCTV, 메타, Arm, 현대오토에버, 포피 뉴스 5건](https://raw.githubusercontent.com/chj-cog/news_letter/c516e992a12ccbf5132da14fd8a7c3962c4e61f7/docs/discord.png)
 
 [실제 메시지 열기](https://discord.com/channels/972006891930656819/1583285435344486440/1583375922264940627)에는 채널 접근 권한이 필요하다. 위 캡처는 검토한 발행본을 변경된 웹훅으로 다시 보낸 화면이다. 전송과 재조회 모두 HTTP 200이었고 메시지 내용이 일치했다.
 
@@ -79,7 +92,7 @@ flowchart TD
 
 이 사례에서 자동 요약은 내부 시험이라는 조건을 생략했다. 다음 검수에는 수치뿐 아니라 측정 환경과 비교 대상이 남았는지도 포함할 계획이다.
 
-로컬에서 [실행 안내](README.md)에 따라 python main.py를 실행하면 수집부터 발행문 생성까지 이어진다. 실제 전송에는 --send를 붙인다. 날짜별 .audit.json에 후보 라벨, 선정 이유, 검수 결과와 재작성 기록이 남는다. [테스트](test_newsletter.py)에서는 첫 실패와 재실패를 의도적으로 일으켜 탈락 기사가 빠지고 예비 기사가 들어오는지도 확인한다.
+로컬에서 `python newsletter.py`를 실행하면 수집부터 발행문 생성까지 이어진다. 실제 전송에는 --send를 붙인다. 날짜별 .audit.json에 후보 라벨, 선정 이유, 검수 결과와 재작성 기록이 남는다. [테스트](https://github.com/chj-cog/news_letter/blob/c516e992a12ccbf5132da14fd8a7c3962c4e61f7/test_newsletter.py)에서는 첫 실패와 재실패를 의도적으로 일으켜 탈락 기사가 빠지고 예비 기사가 들어오는지도 확인한다.
 
 ## 6. 회고
 
